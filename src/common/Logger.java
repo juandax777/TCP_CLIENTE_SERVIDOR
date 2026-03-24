@@ -4,11 +4,14 @@ import javax.swing.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
-public class Logger {
-    private static final DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm:ss");
+public final class Logger {
+    private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
+
+    private Logger() {
+    }
 
     public static String getTimestamp() {
-        return LocalDateTime.now().format(formatter);
+        return LocalDateTime.now().format(FORMATTER);
     }
 
     public static String formatLog(String prefix, String message) {
@@ -19,11 +22,13 @@ public class Logger {
         System.out.println(formatLog(prefix, message));
     }
 
-    public static void appendToTextArea(JTextArea textArea, String message) {
+    public static void appendToTextArea(JTextArea area, String message) {
         SwingUtilities.invokeLater(() -> {
-            textArea.append(message + "\n");
-            textArea.setCaretPosition(textArea.getDocument().getLength());
+            area.append(message);
+            if (!message.endsWith("\n")) {
+                area.append("\n");
+            }
+            area.setCaretPosition(area.getDocument().getLength());
         });
     }
 }
-

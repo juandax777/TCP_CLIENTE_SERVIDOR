@@ -1,8 +1,14 @@
 package client;
 
-import common.Logger;
-
 public class ReconnectionPolicy {
+    public interface ReconnectCallback {
+        boolean tryConnect();
+    }
+
+    public interface AttemptListener {
+        void onAttempt(int attempt, int maxRetries);
+    }
+
     private final int maxRetries;
     private final long retryIntervalMs;
     private final long timeoutMs;
@@ -13,22 +19,20 @@ public class ReconnectionPolicy {
         this.timeoutMs = timeoutMs;
     }
 
-    public boolean attemptReconnect(ReconnectCallback callback) {
-        long startTime = System.currentTimeMillis();
-        int retryCount = 0;
-
-        while (retryCount < maxRetries) {
-            long elapsed = System.currentTimeMillis() - startTime;
-            if (elapsed > timeoutMs) {
-                return false;
+    public boolean attemptReconnect(ReconnectCallback callback, AttemptListener listener) {
+        long start = System.currentTimeMillis();
+        for (int attempt = 1; attempt <= maxRetries; attempt++) {
+            if (listener != null) {
+                listener.onAttempt(attempt, maxRetries);
             }
-
             if (callback.tryConnect()) {
                 return true;
             }
-
-            retryCount++;
-            if (retryCount < maxRetries) {
+            long elapsed = System.currentTimeMillis() - start;
+            if (elapsed >= timeoutMs) {
+                return false;
+            }
+            if (attempt < maxRetries) {
                 try {
                     Thread.sleep(retryIntervalMs);
                 } catch (InterruptedException e) {
@@ -37,12 +41,6 @@ public class ReconnectionPolicy {
                 }
             }
         }
-
         return false;
     }
-
-    public interface ReconnectCallback {
-        boolean tryConnect();
-    }
 }
-

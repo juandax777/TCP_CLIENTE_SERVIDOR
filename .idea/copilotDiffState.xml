@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="CopilotDiffPersistence">
+    <option name="pendingDiffs">
+      <map>
+        <entry key="$PROJECT_DIR$/src/common/Logger.java">
+          <value>
+            <PendingDiffInfo>
+              <option name="filePath" value="$PROJECT_DIR$/src/common/Logger.java" />
+              <option name="originalContent" value="package common;&#10;&#10;import javax.swing.*;&#10;import java.time.LocalDateTime;&#10;import java.time.format.DateTimeFormatter;&#10;&#10;public class Logger {&#10;    private static final DateTimeFormatter formatter = DateTimeFormatter.ofPattern(&quot;HH:mm:ss&quot;);&#10;&#10;    public static String getTimestamp() {&#10;        return LocalDateTime.now().format(formatter);&#10;    }&#10;&#10;    public static String formatLog(String prefix, String message) {&#10;        return &quot;[&quot; + getTimestamp() + &quot;] &quot; + prefix + &quot; &quot; + message;&#10;    }&#10;&#10;    public static void log(String prefix, String message) {&#10;        System.out.println(formatLog(prefix, message));&#10;    }&#10;&#10;    public static void appendToTextArea(JTextArea textArea, String message) {&#10;        SwingUtilities.invokeLater(() -&gt; {&#10;            textArea.append(message + &quot;\n&quot;);&#10;            textArea.setCaretPosition(textArea.getDocument().getLength());&#10;        });&#10;    }&#10;}&#10;&#10;" />
+              <option name="updatedContent" value="package common;&#13;&#10;&#13;&#10;import javax.swing.*;&#13;&#10;import java.time.LocalDateTime;&#13;&#10;import java.time.format.DateTimeFormatter;&#13;&#10;&#13;&#10;public final class Logger {&#13;&#10;    private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern(&quot;HH:mm:ss&quot;);&#13;&#10;&#13;&#10;    private Logger() {&#13;&#10;    }&#13;&#10;&#13;&#10;    public static String getTimestamp() {&#13;&#10;        return LocalDateTime.now().format(FORMATTER);&#13;&#10;    }&#13;&#10;&#13;&#10;    public static String formatLog(String prefix, String message) {&#13;&#10;        return &quot;[&quot; + getTimestamp() + &quot;] &quot; + prefix + &quot; &quot; + message;&#13;&#10;    }&#13;&#10;&#13;&#10;    public static void log(String prefix, String message) {&#13;&#10;        System.out.println(formatLog(prefix, message));&#13;&#10;    }&#13;&#10;&#13;&#10;    public static void appendToTextArea(JTextArea area, String message) {&#13;&#10;        SwingUtilities.invokeLater(() -&gt; {&#13;&#10;            area.append(message);&#13;&#10;            if (!message.endsWith(&quot;\n&quot;)) {&#13;&#10;                area.append(&quot;\n&quot;);&#13;&#10;            }&#13;&#10;            area.setCaretPosition(area.getDocument().getLength());&#13;&#10;        });&#13;&#10;    }&#13;&#10;}" />
+            </PendingDiffInfo>
+          </value>
+        </entry>
+      </map>
+    </option>
+  </component>
+</project>

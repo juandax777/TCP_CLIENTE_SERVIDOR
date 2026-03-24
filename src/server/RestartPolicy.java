@@ -4,8 +4,8 @@ public class RestartPolicy {
     private final int maxRestarts;
     private final long restartCooldownMs;
     private boolean autoRestart;
-    private int crashCount = 0;
-    private long lastRestartTime = 0;
+    private int restartCount;
+    private long lastCrashAt;
 
     public RestartPolicy(int maxRestarts, long restartCooldownMs, boolean autoRestart) {
         this.maxRestarts = maxRestarts;
@@ -17,33 +17,24 @@ public class RestartPolicy {
         if (!autoRestart) {
             return false;
         }
-        if (crashCount >= maxRestarts) {
+        return restartCount < maxRestarts;
+    }
+
+    public synchronized boolean registerCrash() {
+        lastCrashAt = System.currentTimeMillis();
+        if (!shouldRestart()) {
             return false;
         }
-        long timeSinceLastRestart = System.currentTimeMillis() - lastRestartTime;
-        return timeSinceLastRestart >= restartCooldownMs;
+        restartCount++;
+        return true;
     }
 
-    public synchronized void registerCrash() {
-        crashCount++;
-        lastRestartTime = System.currentTimeMillis();
+    public synchronized int getRestartCount() {
+        return restartCount;
     }
 
-    public synchronized int getCrashCount() {
-        return crashCount;
-    }
-
-    public synchronized void reset() {
-        crashCount = 0;
-        lastRestartTime = 0;
-    }
-
-    public int getMaxRestarts() {
-        return maxRestarts;
-    }
-
-    public long getRestartCooldownMs() {
-        return restartCooldownMs;
+    public synchronized long getLastCrashAt() {
+        return lastCrashAt;
     }
 
     public synchronized boolean isAutoRestart() {
@@ -53,5 +44,12 @@ public class RestartPolicy {
     public synchronized void setAutoRestart(boolean autoRestart) {
         this.autoRestart = autoRestart;
     }
-}
 
+    public int getMaxRestarts() {
+        return maxRestarts;
+    }
+
+    public long getRestartCooldownMs() {
+        return restartCooldownMs;
+    }
+}

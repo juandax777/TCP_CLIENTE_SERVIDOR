@@ -1,241 +1,100 @@
-# TCP Cliente-Servidor con Balanceo de Carga
+# TCP Cliente-Servidor con Load Balancer Real
 
-Proyecto Java completo que implementa una aplicación TCP cliente-servidor con soporte para balanceo de carga, políticas de reinicio automático y reconexión de clientes.
+Aplicacion Java (Java 11+) con tres capas en localhost:
 
-## Estructura del Proyecto
+`Clientes -> LoadBalancer:9090 -> WorkerServer-1:9091 / WorkerServer-2:9092 / WorkerServer-3:9093`
 
-```
-TCP_CLIENTE_SERVIDOR/
-├── src/
-│   ├── ServerMain.java          # Interfaz gráfica del servidor
-│   ├── ClientMain.java          # Interfaz gráfica de los clientes
-│   ├── server/
-│   │   ├── TCPServer.java       # Servidor TCP con ThreadPool
-│   │   ├── RestartPolicy.java   # Política de reinicio automático
-│   │   └── ServerWatchdog.java  # Monitoreo y reinicio automático
-│   ├── client/
-│   │   ├── TCPClient.java       # Cliente TCP con reconexión
-│   │   └── ReconnectionPolicy.java  # Política de reconexión
-│   └── common/
-│       ├── Config.java          # Constantes globales
-│       └── Logger.java          # Utilidades de logging
-└── README.md
-```
+Incluye:
+- Balanceo Round Robin real con proxy TCP bidireccional.
+- Cantidad variable de workers (N) configurable desde la GUI del servidor.
+- Redireccion transparente cuando un worker cae durante sesion.
+- Registro central de workers con estados `ACTIVO`, `CAIDO`, `REINICIANDO`.
+- Watchdog daemon para reinicio automatico por worker con `RestartPolicy`.
+- Clientes con reconexion automatica (`ReconnectionPolicy`).
+- Dos GUIs Swing separadas (`ServerMain` y `ClientMain`) con tablas y logs en tiempo real.
 
-## Características
+## Estructura
 
-- **Servidor TCP**: Escucha en puerto 9090 con soporte para múltiples clientes concurrentes
-- **ThreadPool**: Manejo eficiente de conexiones con ExecutorService
-- **Política de Reinicio**: Reinicio automático con cooldown configurable
-- **Watchdog**: Monitoreo continuo del estado del servidor
-- **Reconexión de Clientes**: Reintentos inteligentes con timeout
-- **Interfaz Gráfica**: Dos aplicaciones Swing independientes para servidor y clientes
-- **Logging en Tiempo Real**: Eventos con timestamp en las interfaces gráficas
-
-## Requisitos
-
-- Java 11 o superior
-- No requiere dependencias externas
-
-## Compilación
-
-### 1. Abrir una terminal en la carpeta del proyecto
-
-```bash
-cd C:\Users\rojua\IdeaProjects\TCP_CLIENTE_SERVIDOR
+```text
+src/
+├── ServerMain.java
+├── ClientMain.java
+├── balancer/
+│   ├── LoadBalancer.java
+│   ├── BalancerStrategy.java
+│   ├── RoundRobinStrategy.java
+│   └── ServerRegistry.java
+├── server/
+│   ├── WorkerServer.java
+│   ├── RestartPolicy.java
+│   └── ServerWatchdog.java
+├── client/
+│   ├── TCPClient.java
+│   └── ReconnectionPolicy.java
+└── common/
+    ├── Config.java
+    └── Logger.java
 ```
 
-### 2. Compilar todos los archivos
+## Compilacion (Windows / PowerShell)
 
-**Opción A: Usar el script batch (Windows)**
-
-```bash
-compile.bat
+```powershell
+Set-Location "C:\Users\rojua\IdeaProjects\TCP_CLIENTE_SERVIDOR"
+javac -cp src src/common/*.java src/balancer/*.java src/server/*.java src/client/*.java src/*.java
 ```
 
-**Opción B: Compilar manualmente**
+Tambien puedes usar:
 
-```bash
-javac -cp src src/common/*.java src/server/*.java src/client/*.java src/*.java
+```powershell
+Set-Location "C:\Users\rojua\IdeaProjects\TCP_CLIENTE_SERVIDOR"
+.\compile.bat
 ```
 
-## Ejecución
+## Ejecucion
 
-### 1. Iniciar el Servidor
+### 1) Servidor (GUI de balanceador + workers + watchdog)
 
-**Opción A: Usar el script batch (Windows)**
-
-```bash
-run_server.bat
-```
-
-**Opción B: Ejecutar manualmente**
-
-```bash
+```powershell
+Set-Location "C:\Users\rojua\IdeaProjects\TCP_CLIENTE_SERVIDOR"
 java -cp src ServerMain
 ```
 
-Esto abrirá una ventana con la interfaz del servidor.
+### 2) Clientes (GUI de N clientes)
 
-### 2. Iniciar los Clientes
-
-**Opción A: Usar el script batch (Windows)**
-
-```bash
-run_client.bat
-```
-
-**Opción B: Ejecutar manualmente**
-
-```bash
+```powershell
+Set-Location "C:\Users\rojua\IdeaProjects\TCP_CLIENTE_SERVIDOR"
 java -cp src ClientMain
 ```
 
+## Flujo recomendado
 
-## Uso de la Aplicación
+1. Abrir `ServerMain` y pulsar **Iniciar Sistema**.
+2. Ajustar el campo **Workers** (por ejemplo 3, 5, 10) antes de iniciar.
+3. Abrir `ClientMain`, elegir numero de clientes y pulsar **Conectar Clientes**.
+4. Ver en la tabla de clientes el worker que responde a cada ping (Round Robin).
+5. En `ServerMain`, apagar un worker para forzar redireccion.
+6. Activar/desactivar `Auto Restart` por fila para probar escenarios de timeout o recuperacion.
 
-### Interfaz del Servidor (ServerMain)
+## Escenarios soportados
 
-**Panel Superior:**
-- Indicador de estado: Círculo verde (activo) o rojo (detenido)
-- Puerto actual: 9090
-- Checkbox "Auto Restart": Activa/desactiva reinicio automático
-- Contador de reinicios: Muestra el número actual de reinicios
+1. **Cae un worker y los demas absorben trafico**
+   - El balanceador salta el worker caido y sigue enroutando a activos.
+2. **Caen todos los workers sin auto restart**
+   - El balanceador se queda sin destino y los clientes pasan a `REINTENTANDO` hasta `TIMEOUT`.
+3. **Caen workers con auto restart**
+   - El watchdog aplica cooldown, reinicia y el balanceador reincorpora workers al volver.
 
-**Panel Central Izquierdo - Tabla de Clientes:**
-- Muestra lista de clientes conectados
-- Columnas: ID Cliente, IP, Hora de conexión, Estado
-- Se actualiza en tiempo real
+## Configuracion rapida
 
-**Panel Central Derecho - Log del Servidor:**
-- Muestra todos los eventos con timestamp
-- Incluye: conexiones, desconexiones, pings, reinicios, errores
+Archivo: `src/common/Config.java`
+- `BALANCER_PORT = 9090`
+- `WORKER_BASE_PORT = 9091` (los workers usan `9091..909N`)
+- `DEFAULT_NUM_WORKERS` (valor inicial del spinner en GUI)
+- `MAX_RETRIES`, `RETRY_INTERVAL_MS`, `TIMEOUT_MS`
+- `MAX_SERVER_RESTARTS`, `RESTART_COOLDOWN_MS`
 
-**Panel Inferior - Botones:**
-- **Iniciar Servidor**: Arranca el servidor TCP
-- **Apagar Servidor**: Apaga el servidor de forma ordenada
-- **Limpiar Log**: Limpia el área de log
+## Notas
 
-### Interfaz de Clientes (ClientMain)
-
-**Panel Superior:**
-- Campo para elegir número de clientes (default: 3)
-- Host y puerto actuales
-
-**Panel Central - Tabla de Clientes:**
-- Columnas: ID, Estado, Intentos, Último Intento, Mensaje
-- Código de colores:
-  - Verde: CONECTADO
-  - Amarillo: REINTENTANDO
-  - Rojo: TIMEOUT
-  - Gris: DESCONECTADO
-
-**Panel Inferior Izquierdo - Log General:**
-- Logs combinados de todos los clientes
-- Incluye intentos de conexión, reconexión, desconexión
-
-**Panel Inferior Derecho - Botones:**
-- **Conectar Clientes**: Crea N clientes y los conecta al servidor
-- **Desconectar Todos**: Desconecta todos los clientes activos
-- **Limpiar Log**: Limpia el área de log
-
-## Escenarios de Uso
-
-### Escenario 1: Clientes sin Servidor
-
-1. Ejecutar solo `ClientMain`
-2. Especificar número de clientes (ej: 3)
-3. Presionar "Conectar Clientes"
-4. Los clientes intentarán reconectar (REINTENTANDO → TIMEOUT)
-5. El log mostrará: "Timeout alcanzado, cliente abandonando"
-
-### Escenario 2: Servidor sin Reinicio Automático
-
-1. Ejecutar `ServerMain` con "Auto Restart" DESMARCADO
-2. Presionar "Iniciar Servidor" (indicador → verde)
-3. Ejecutar `ClientMain` en otra terminal
-4. Conectar clientes (estado → CONECTADO)
-5. En ServerMain, presionar "Apagar Servidor"
-6. Los clientes pasarán a REINTENTANDO → TIMEOUT
-7. Servidor NO se reinicia automáticamente
-
-### Escenario 3: Servidor con Reinicio Automático
-
-1. Ejecutar `ServerMain` con "Auto Restart" MARCADO
-2. Presionar "Iniciar Servidor"
-3. Ejecutar `ClientMain` y conectar clientes
-4. En ServerMain, presionar "Apagar Servidor"
-5. ServerWatchdog detecta la caída
-6. El log muestra cooldown y reinicio automático
-7. Indicador vuelve a verde
-8. Contador "Reinicios: X / 3" se actualiza
-9. Los clientes se reconectan automáticamente (REINTENTANDO → CONECTADO)
-
-## Configuración
-
-Editar `src/common/Config.java` para personalizar:
-
-```java
-public static final String HOST = "localhost";
-public static final int PORT = 9090;
-public static final int MAX_RETRIES = 5;
-public static final long RETRY_INTERVAL_MS = 1000;
-public static final long TIMEOUT_MS = 10000;
-public static final int MAX_SERVER_RESTARTS = 3;
-public static final long RESTART_COOLDOWN_MS = 2000;
-```
-
-## Detalles Técnicos
-
-### Servidor
-- Puerto: 9090 (configurable)
-- ThreadPool: 10 hilos para manejo de conexiones
-- Acepta múltiples clientes concurrentes
-- Envía ACK para cada mensaje recibido
-
-### Clientes
-- Se conectan automáticamente al iniciar
-- Envían PING cada 2 segundos
-- Reintentan conexión al desconectarse
-- Máximo de reintentos: 5
-- Intervalo entre reintentos: 1 segundo
-- Timeout total: 10 segundos
-
-### Políticas
-- **RestartPolicy**: Define máximo de reinicios y cooldown
-- **ReconnectionPolicy**: Define máximo de intentos y timeouts
-
-### Logging
-- Todos los eventos incluyen timestamp HH:mm:ss
-- Prefijo de identificación: [SERVER], [CLIENT-n], [WATCHDOG]
-- Logs en consola y en interfaz gráfica (en tiempo real)
-
-## Notas Importantes
-
-- Ambas aplicaciones (ServerMain y ClientMain) deben ejecutarse por separado
-- Las ventanas NO se cierran automáticamente; debe cerrarlas el usuario
-- Toda actualización de GUI utiliza SwingUtilities.invokeLater
-- El servidor puede reiniciarse múltiples veces (hasta MAX_SERVER_RESTARTS)
-- Los clientes implementan reconexión automática
-- Compatible con Java 11 y superiores
-
-## Solución de Problemas
-
-### Los clientes no se conectan
-- Verificar que el servidor esté iniciado (indicador verde)
-- Verificar que Puerto = 9090 en ambas aplicaciones
-- Ver el log del cliente para mensajes de error
-
-### El servidor no se reinicia automáticamente
-- Verificar que "Auto Restart" esté marcado en ServerMain
-- Ver el log para mensajes del Watchdog
-- Verificar que no se haya alcanzado el máximo de reinicios (3/3)
-
-### La interfaz gráfica se congela
-- Utiliza SwingUtilities.invokeLater para evitar bloqueos
-- Si se congela, es por una excepción no capturada
-- Ver la consola para mensajes de error
-
-## Autor
-
-Proyecto realizado en Java 11+ con Swing para GUI.
+- Sin dependencias externas (solo Java estandar: `java.net`, `java.util.concurrent`, `javax.swing`, `java.awt`).
+- Todas las actualizaciones de GUI usan `SwingUtilities.invokeLater`.
+- `ServerMain` y `ClientMain` se ejecutan en procesos separados.

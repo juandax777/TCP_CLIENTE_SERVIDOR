@@ -4,181 +4,202 @@ import common.Config;
 import common.Logger;
 
 import java.io.*;
+import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class TCPClient {
-    private Socket socket;
-    private PrintWriter out;
-    private BufferedReader in;
-    private String clientId;
-    private volatile boolean connected = false;
-    private volatile boolean running = false;
-    private ClientStateListener stateListener;
-    private static int clientCounter = 0;
-
     public interface ClientStateListener {
-        void onStateChanged(String state); // CONECTADO, REINTENTANDO, TIMEOUT, DESCONECTADO
+        void onStateChanged(String clientId, String state);
+
+        void onWorkerChanged(String clientId, String workerName);
+
+        void onCountersUpdated(String clientId, int sent, int received, String lastPing, int retries);
+
         void onLogMessage(String message);
-        void onRetryAttempt(int attempt, int maxAttempts);
-        void onConnectionStateChanged(boolean isConnected);
     }
+
+    private static int counter = 0;
+    private static final Pattern WORKER_PATTERN = Pattern.compile("WorkerServer-\\d+");
+
+    private final String clientId;
+    private final ReconnectionPolicy reconnectionPolicy;
+
+    private volatile boolean running;
+    private volatile boolean connected;
+
+    private Socket socket;
+    private BufferedReader in;
+    private PrintWriter out;
+    private Thread workerThread;
+    private ClientStateListener listener;
+
+    private int sent;
+    private int received;
+    private int retries;
+    private String lastPing = "-";
 
     public TCPClient() {
         synchronized (TCPClient.class) {
-            clientCounter++;
-            this.clientId = "Client-" + clientCounter;
+            counter++;
+            clientId = "Client-" + counter;
         }
-    }
-
-    public void setStateListener(ClientStateListener listener) {
-        this.stateListener = listener;
-    }
-
-    public boolean connect() {
-        try {
-            socket = new Socket(Config.HOST, Config.PORT);
-            out = new PrintWriter(socket.getOutputStream(), true);
-            in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            connected = true;
-            running = true;
-            
-            Logger.log("[" + clientId + "]", "Connected to server");
-            notifyStateChanged("CONECTADO");
-            notifyConnectionStateChanged(true);
-            
-            return true;
-        } catch (IOException e) {
-            Logger.log("[" + clientId + "]", "Failed to connect: " + e.getMessage());
-            connected = false;
-            return false;
-        }
-    }
-
-    public void reconnect() {
-        if (connected) {
-            disconnect();
-        }
-        
-        notifyStateChanged("REINTENTANDO");
-        ReconnectionPolicy policy = new ReconnectionPolicy(
+        reconnectionPolicy = new ReconnectionPolicy(
             Config.MAX_RETRIES,
             Config.RETRY_INTERVAL_MS,
             Config.TIMEOUT_MS
         );
-        
-        boolean success = policy.attemptReconnect(() -> {
-            if (!running) {
-                return false;
-            }
-            notifyRetryAttempt();
-            return connect();
-        });
-        
-        if (!success) {
-            Logger.log("[" + clientId + "]", "Timeout alcanzado, cliente abandonando");
-            notifyStateChanged("TIMEOUT");
-            notifyLogMessage("Timeout alcanzado, cliente abandonando");
-            running = false;
-        }
     }
 
-    public void start() {
-        if (!running) {
-            running = true;
-            new Thread(() -> heartbeat()).start();
-        }
-    }
-
-    private void heartbeat() {
-        int retryAttempts = 0;
-        
-        while (running) {
-            try {
-                if (connected) {
-                    retryAttempts = 0;
-                    out.println("PING");
-                    String response = in.readLine();
-                    
-                    if (response == null) {
-                        Logger.log("[" + clientId + "]", "Connection closed by server");
-                        connected = false;
-                        notifyStateChanged("DESCONECTADO");
-                        notifyConnectionStateChanged(false);
-                    } else {
-                        Logger.log("[" + clientId + "]", "Received: " + response);
-                        notifyLogMessage("Received: " + response);
-                    }
-                } else if (running) {
-                    if (retryAttempts == 0) {
-                        Logger.log("[" + clientId + "]", "Attempting to reconnect...");
-                        reconnect();
-                    }
-                    retryAttempts++;
-                }
-                
-                Thread.sleep(2000); // Ping every 2 seconds
-            } catch (IOException e) {
-                if (running && connected) {
-                    Logger.log("[" + clientId + "]", "Connection error: " + e.getMessage());
-                    connected = false;
-                    notifyStateChanged("DESCONECTADO");
-                    notifyConnectionStateChanged(false);
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                running = false;
-            }
-        }
-    }
-
-    public void disconnect() {
-        running = false;
-        if (connected) {
-            try {
-                if (socket != null && !socket.isClosed()) {
-                    socket.close();
-                }
-            } catch (IOException e) {
-                Logger.log("[" + clientId + "]", "Error closing connection: " + e.getMessage());
-            }
-            connected = false;
-            notifyStateChanged("DESCONECTADO");
-            notifyConnectionStateChanged(false);
-        }
-    }
-
-    public boolean isConnected() {
-        return connected;
+    public void setStateListener(ClientStateListener listener) {
+        this.listener = listener;
     }
 
     public String getClientId() {
         return clientId;
     }
 
-    private void notifyStateChanged(String state) {
-        if (stateListener != null) {
-            stateListener.onStateChanged(state);
+    public synchronized void start() {
+        if (running) {
+            return;
         }
-        notifyLogMessage("Estado: " + state);
+        running = true;
+        workerThread = new Thread(this::runLoop, "tcp-client-" + clientId);
+        workerThread.setDaemon(true);
+        workerThread.start();
     }
 
-    private void notifyConnectionStateChanged(boolean isConnected) {
-        if (stateListener != null) {
-            stateListener.onConnectionStateChanged(isConnected);
+    public synchronized void stop() {
+        running = false;
+        closeConnection();
+        setState("DESCONECTADO");
+        notifyCounters();
+    }
+
+    private void runLoop() {
+        while (running) {
+            if (!connected) {
+                setState("REINTENTANDO");
+                boolean reconnected = reconnectionPolicy.attemptReconnect(this::openConnection, (attempt, max) -> {
+                    retries = attempt;
+                    notifyCounters();
+                    log("[" + clientId.toUpperCase() + "]", "Intento de reconexion " + attempt + "/" + max);
+                });
+
+                if (!reconnected) {
+                    setState("TIMEOUT");
+                    log("[" + clientId.toUpperCase() + "]", "Timeout alcanzado, cliente abandonando");
+                    running = false;
+                    break;
+                }
+
+                retries = 0;
+                setState("CONECTADO");
+                notifyCounters();
+            }
+
+            try {
+                sent++;
+                String payload = "Mensaje de " + clientId + ": ping #" + sent;
+                lastPing = "ping #" + sent;
+                out.println(payload);
+                if (out.checkError()) {
+                    throw new IOException("No se pudo escribir al balanceador");
+                }
+
+                String response = in.readLine();
+                if (response == null) {
+                    throw new IOException("Balanceador cerro la conexion");
+                }
+
+                received++;
+                String worker = extractWorker(response);
+                if (worker != null && listener != null) {
+                    listener.onWorkerChanged(clientId, worker);
+                }
+
+                log("[" + clientId.toUpperCase() + "]", "-> " + lastPing + " | " + response);
+                notifyCounters();
+                Thread.sleep(Config.CLIENT_PING_INTERVAL_MS);
+            } catch (IOException e) {
+                closeConnection();
+                setState("REINTENTANDO");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                running = false;
+            }
+        }
+
+        closeConnection();
+        if (!"TIMEOUT".equals(lastKnownState)) {
+            setState("DESCONECTADO");
         }
     }
 
-    private void notifyLogMessage(String message) {
-        if (stateListener != null) {
-            String logMessage = Logger.formatLog("[" + clientId + "]", message);
-            stateListener.onLogMessage(logMessage);
+    private String lastKnownState = "DESCONECTADO";
+
+    private synchronized boolean openConnection() {
+        if (!running) {
+            return false;
+        }
+        closeConnection();
+        try {
+            Socket newSocket = new Socket();
+            newSocket.connect(new InetSocketAddress(Config.HOST, Config.BALANCER_PORT), Config.SOCKET_CONNECT_TIMEOUT_MS);
+            newSocket.setKeepAlive(true);
+            newSocket.setTcpNoDelay(true);
+            socket = newSocket;
+            in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+            out = new PrintWriter(socket.getOutputStream(), true);
+            connected = true;
+            log("[" + clientId.toUpperCase() + "]", "Conectado a balanceador " + Config.HOST + ":" + Config.BALANCER_PORT);
+            return true;
+        } catch (IOException e) {
+            connected = false;
+            return false;
         }
     }
 
-    private void notifyRetryAttempt() {
-        if (stateListener != null) {
-            stateListener.onRetryAttempt(0, Config.MAX_RETRIES);
+    private synchronized void closeConnection() {
+        connected = false;
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+        socket = null;
+        in = null;
+        out = null;
+    }
+
+    private String extractWorker(String response) {
+        Matcher matcher = WORKER_PATTERN.matcher(response);
+        if (matcher.find()) {
+            return matcher.group();
+        }
+        return null;
+    }
+
+    private void setState(String state) {
+        lastKnownState = state;
+        if (listener != null) {
+            listener.onStateChanged(clientId, state);
+        }
+    }
+
+    private void notifyCounters() {
+        if (listener != null) {
+            listener.onCountersUpdated(clientId, sent, received, lastPing, retries);
+        }
+    }
+
+    private void log(String prefix, String msg) {
+        String line = Logger.formatLog(prefix, msg);
+        Logger.log(prefix, msg);
+        if (listener != null) {
+            listener.onLogMessage(line);
         }
     }
 }
-
